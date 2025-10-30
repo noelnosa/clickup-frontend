@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ClickUp Task Integration</title>
+    <link href="https://integrations.missiveapp.com/missive.css" rel="stylesheet">
+    <style>
+        body { padding: 16px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+        .loading { text-align: center; padding: 40px 20px; color: #888; }
+        .spinner { display: inline-block; width: 20px; height: 20px; border: 3px solid #f3f3f3; border-top: 3px solid #1976d2; border-radius: 50%; animation: spin 1s linear infinite; margin-right: 8px; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        .no-data { text-align: center; padding: 40px 20px; color: #888; }
+        .no-data-actions { margin-top: 20px; }
+        .btn-create-task { background: #2e7d32; color: white; border: none; padding: 12px 24px; border-radius: 6px; font-size: 14px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
+        .btn-create-task:hover { background: #1b5e20; }
+        .create-task-form { background: var(--background-secondary, #f5f5f5); border-radius: 8px; padding: 20px; margin-top: 16px; }
+        .form-title { font-size: 18px; font-weight: 600; margin-bottom: 16px; color: #333; }
+        .task-card { background: var(--background-secondary, #f5f5f5); border-radius: 8px; padding: 16px; margin-bottom: 16px; border: 1px solid var(--border-color, #e0e0e0); }
+        .task-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 12px; gap: 12px; }
+        .task-title-section { flex: 1; min-width: 0; }
+        .task-title { font-weight: 600; font-size: 16px; margin: 0 0 4px 0; word-wrap: break-word; }
+        .task-link { font-size: 12px; color: #1976d2; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; }
+        .task-link:hover { text-decoration: underline; }
+        .task-status { padding: 4px 12px; border-radius: 12px; font-size: 12px; font-weight: 500; white-space: nowrap; flex-shrink: 0; }
+        .custom-field { margin: 8px 0; display: flex; flex-direction: column; }
+        .field-label { font-size: 12px; color: #666; margin-bottom: 4px; font-weight: 500; }
+        .field-label.required::after { content: " *"; color: #d32f2f; }
+        .field-value { font-size: 14px; word-wrap: break-word; }
+        .field-input, .field-select, .field-textarea { padding: 8px; border: 1px solid var(--border-color, #ddd); border-radius: 4px; font-size: 14px; width: 100%; box-sizing: border-box; }
+        .field-textarea { min-height: 80px; resize: vertical; }
+        .field-select { background: white; }
+        .field-checkbox { margin-right: 8px; }
+        .edit-mode { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-color, #e0e0e0); }
+        .button-group { display: flex; gap: 8px; margin-top: 12px; }
+        .btn { padding: 8px 16px; border: none; border-radius: 4px; font-size: 14px; cursor: pointer; font-weight: 500; }
+        .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        .btn-primary { background: #1976d2; color: white; }
+        .btn-primary:hover:not(:disabled) { background: #1565c0; }
+        .btn-secondary { background: #f5f5f5; color: #333; border: 1px solid #ddd; }
+        .btn-secondary:hover:not(:disabled) { background: #e0e0e0; }
+        .btn-edit { padding: 6px 12px; background: transparent; border: 1px solid #1976d2; color: #1976d2; border-radius: 4px; font-size: 12px; cursor: pointer; }
+        .btn-edit:hover { background: #e3f2fd; }
+        .error { background: #ffebee; color: #c62828; padding: 12px; border-radius: 4px; margin-bottom: 16px; }
+        .success { background: #e8f5e9; color: #2e7d32; padding: 12px; border-radius: 4px; margin-bottom: 16px; }
+        .email-info { background: var(--background-secondary, #f5f5f5); padding: 12px; border-radius: 4px; margin-bottom: 16px; font-size: 14px; color: #666; }
+        .email-info strong { color: #333; }
+        .dropdown-label { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 13px; margin-right: 4px; margin-bottom: 4px; }
+        .priority-urgent { color: #d32f2f; }
+        .priority-high { color: #f57c00; }
+        .priority-normal { color: #1976d2; }
+        .priority-low { color: #616161; }
+    </style>
+</head>
+<body>
+    <div id="app"><div class="loading"><div class="spinner"></div>Initializing...</div></div>
+    <script src="https://integrations.missiveapp.com/missive.js"></script>
+    <script>
+        const CONFIG = {
+            apiToken: new URLSearchParams(window.location.search).get('token') || 'pk_38619091_3WI0OTDCHMGPTJ6LKKUD2V4OLU3I8FLA',
+            listId: new URLSearchParams(window.location.search).get('list_id') || '901100923785',
+            emailFieldId: 'eee23ba1-7f00-4624-9bb6-d88214cadb40',
+            proxyUrl: new URLSearchParams(window.location.search).get('proxy_url') || 'https://clickup-proxy.onrender.com',
+        };
+
+        let currentEmail = null, editingTaskId = null, customFieldsMetadata = {}, currentTasks = [], showingCreateForm = false;
+
+        async function init() {
+            console.log('Initializing ClickUp Task Integration...');
+            if (!CONFIG.apiToken) {
+                document.getElementById('app').innerHTML = '<div class="error"><strong>Configuration Error</strong><br>Please add your ClickUp API token to the URL</div>';
+                return;
+            }
+            try {
+                await loadCustomFieldsMetadata();
+            } catch (error) {
+                console.error('Error loading custom fields:', error);
+                document.getElementById('app').innerHTML = `<div class="error"><strong>Error loading custom fields</strong><br>${error.message}</div>`;
+                return;
+            }
+            Missive.on('change:conversations', async (conversationIds) => {
+                await handleConversationChange(conversationIds);
+            });
+        }
+
+        async function loadCustomFieldsMetadata() {
+            try {
+                console.log('Fetching custom fields via proxy...');
+                const response = await fetch(`${CONFIG.proxyUrl}/api/clickup/list/${CONFIG.listId}/field`, {
+                    headers: { 'Authorization': CONFIG.apiToken, 'Content-Type': 'application/json' }
+                });
+                console.log('Response status:', response.status);
+                if (!response.ok) {
+                    const errorData = await response.json();
+                    console.error('API Error Response:', errorData);
+                    throw new Error(`Failed to load custom fields (${response.status}): ${errorData.error || errorData.err || 'Unknown error'}`);
+                }
+                const data = await response.json();
+                console.log('Custom fields data:', data);
+                data.fields.forEach(field => { customFieldsMetadata[field.id] = field; });
+                console.log('Loaded custom fields metadata:', Object.keys(customFieldsMetadata).length, 'fields');
+            } catch (error) {
+                console.error('Detailed error:', error);
+                if (error.message.includes('Failed to fetch') || error.message.includes('NetworkError')) {
+                    throw new Error('Cannot connect to backend proxy. Please check backend is running.');
+                }
+                throw error;
+            }
+        }
+
+        async function handleConversationChange(conversationIds) {
+            const appDiv = document.getElementById('app');
+            appDiv.innerHTML = '<div class="loading"><div class="spinner"></div>Loading tasks...</div>';
+            showingCreateForm = false;
+            if (conversationIds.length !== 1) {
+                appDiv.innerHTML = '<div class="no-data">Please select a single conversation</div>';
+                return;
+            }
+            try {
+                const conversations = await Missive.fetchConversations(conversationIds);
+                const conversation = conversations[0];
+                if (!conversation || !conversation.latest_message) {
+                    appDiv.innerHTML = '<div class="no-data">No message found in conversation</div>';
+                    return;
+                }
+                const message = conversation.latest_message;
+                const email = extractEmail(message);
+                if (!email) {
+                    appDiv.innerHTML = '<div class="no-data">No email address found in conversation</div>';
+                    return;
+                }
+                currentEmail = email;
+                await searchAndDisplayTasks(email);
+            } catch (error) {
+                console.error('Error handling conversation:', error);
+                appDiv.innerHTML = `<div class="error"><strong>Error:</strong> ${error.message}</div>`;
+            }
+        }
+
+        function extractEmail(message) {
+            if (message.from_field && message.from_field.address) return message.from_field.address;
+            if (message.to_fields && message.to_fields.length > 0) return message.to_fields[0].address;
+            return null;
+        }
+
+        async function searchAndDisplayTasks(email) {
+            const appDiv = document.getElementById('app');
+            try {
+                const customFieldsFilter = JSON.stringify([{ field_id: CONFIG.emailFieldId, operator: '=', value: email }]);
+                const url = `${CONFIG.proxyUrl}/api/clickup/list/${CONFIG.listId}/task?custom_fields=${encodeURIComponent(customFieldsFilter)}&include_closed=false`;
+                const response = await fetch(url, {
+                    headers: { 'Authorization': CONFIG.apiToken, 'Content-Type': 'application/json' }
+                });
+                if (!response.ok) {
+                    const errorData = await response.json();
+                    throw new Error(`ClickUp API error (${response.status}): ${errorData.error || errorData.err}`);
+                }
+                const data = await response.json();
+                currentTasks = data.tasks || [];
+                if (currentTasks.length === 0) {
+                    showNoTasksFound(email);
+                    return;
+                }
+                displayTasks(currentTasks, email);
+            } catch (error) {
+                console.error('Error fetching tasks:', error);
+                appDiv.innerHTML = `<div class="error"><strong>Error fetching tasks:</strong> ${error.message}</div>`;
+            }
+        }
+
+        function showNoTasksFound(email) {
+            const appDiv = document.getElementById('app');
+            if (showingCreateForm) return;
+            appDiv.innerHTML = `
+                <div class="email-info"><strong>Email:</strong> ${email}</div>
+                <div class="no-data">No tasks found for this email address
+                    <div class="no-data-actions">
+                        <button class="btn-create-task" onclick="showCreateTaskForm()">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
+                            Create New Task
+                        </button>
+                    </div>
+                </div>`;
+        }
+
+        function showCreateTaskForm() {
+            showingCreateForm = true;
+            const appDiv = document.getElementById('app');
+            let html = `<div class="email-info"><strong>Email:</strong> ${currentEmail}</div><div class="create-task-form"><h3 class="form-title">Create New Task</h3>
+                <div class="custom-field"><div class="field-label required">Task Name</div><input type="text" class="field-input" id="new-task-name" placeholder="Enter task name"></div>
+                <div class="custom-field"><div class="field-label">Description</div><textarea class="field-textarea" id="new-task-description" placeholder="Enter task description"></textarea></div>`;
+            Object.values(customFieldsMetadata).forEach(field => {
+                if (field.id === CONFIG.emailFieldId) return;
+                html += `<div class="custom-field"><div class="field-label">${escapeHtml(field.name)}</div>${renderCreateFieldInput(field)}</div>`;
+            });
+            html += `<div class="button-group"><button class="btn btn-primary" onclick="createNewTask()" id="create-task-btn">Create Task</button>
+                <button class="btn btn-secondary" onclick="cancelCreateTask()">Cancel</button></div></div>`;
+            appDiv.innerHTML = html;
+        }
+
+        function renderCreateFieldInput(field) {
+            switch (field.type) {
+                case 'text': case 'short_text': case 'url': case 'phone':
+                    return `<input type="text" class="field-input" data-field-id="${field.id}" data-type="${field.type}" placeholder="Enter ${field.name.toLowerCase()}">`;
+                case 'textarea':
+                    return `<textarea class="field-textarea" data-field-id="${field.id}" data-type="${field.type}" placeholder="Enter ${field.name.toLowerCase()}"></textarea>`;
+                case 'number': case 'currency': case 'rating':
+                    return `<input type="number" class="field-input" data-field-id="${field.id}" data-type="${field.type}" step="any" placeholder="Enter ${field.name.toLowerCase()}">`;
+                case 'drop_down':
+                    let options = '<option value="">-- Select --</option>';
+                    field.type_config.options.forEach((option, index) => { options += `<option value="${index}">${escapeHtml(option.name)}</option>`; });
+                    return `<select class="field-select" data-field-id="${field.id}" data-type="${field.type}">${options}</select>`;
+                case 'checkbox':
+                    return `<input type="checkbox" class="field-checkbox" data-field-id="${field.id}" data-type="${field.type}">`;
+                case 'date':
+                    return `<input type="date" class="field-input" data-field-id="${field.id}" data-type="${field.type}">`;
+                case 'email':
+                    return `<input type="email" class="field-input" data-field-id="${field.id}" data-type="${field.type}" placeholder="Enter email">`;
+                default:
+                    return `<input type="text" class="field-input" data-field-id="${field.id}" data-type="${field.type}">`;
+            }
+        }
+
+        async function createNewTask() {
+            const createBtn = document.getElementById('create-task-btn');
+            createBtn.disabled = true;
+            createBtn.textContent = 'Creating...';
+            const taskName = document.getElementById('new-task-name').value.trim();
+            const taskDescription = document.getElementById('new-task-description').value.trim();
+            if (!taskName) {
+                alert('Please enter a task name');
+                createBtn.disabled = false;
+                createBtn.textContent = 'Create Task';
+                return;
+            }
+            try {
+                const customFields = [{ id: CONFIG.emailFieldId, value: currentEmail }];
+                const fieldInputs = document.querySelectorAll('[data-field-id]');
+                fieldInputs.forEach(input => {
+                    const fieldId = input.getAttribute('data-field-id');
+                    const fieldType = input.getAttribute('data-type');
+                    let value = getInputValue(input, fieldType);
+                    if (value !== null && value !== '' && value !== undefined) {
+                        customFields.push({ id: fieldId, value: value });
+                    }
+                });
+                const response = await fetch(`${CONFIG.proxyUrl}/api/clickup/list/${CONFIG.listId}/task`, {
+                    method: 'POST',
+                    headers: { 'Authorization': CONFIG.apiToken, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ name: taskName, description: taskDescription, custom_fields: customFields })
+                });
+                if (!response.ok) {
+                    const errorData = await response.json();
+                    throw new Error(errorData.err || `Failed to create task (${response.status})`);
+                }
+                const newTask = await response.json();
+                const appDiv = document.getElementById('app');
+                const successMsg = document.createElement('div');
+                successMsg.className = 'success';
+                successMsg.innerHTML = `✓ Task created successfully! <a href="${newTask.url}" target="_blank" style="color: #1b5e20; font-weight: 600;">Open in ClickUp ↗</a>`;
+                appDiv.insertBefore(successMsg, appDiv.firstChild);
+                showingCreateForm = false;
+                await searchAndDisplayTasks(currentEmail);
+            } catch (error) {
+                console.error('Error creating task:', error);
+                createBtn.disabled = false;
+                createBtn.textContent = 'Create Task';
+                alert(`Error creating task: ${error.message}`);
+            }
+        }
+
+        function cancelCreateTask() {
+            showingCreateForm = false;
+            searchAndDisplayTasks(currentEmail);
+        }
+
+        function displayTasks(tasks, email) {
+            const appDiv = document.getElementById('app');
+            let html = `<div class="email-info"><strong>Email:</strong> ${email}<br><strong>Found:</strong> ${tasks.length} task${tasks.length !== 1 ? 's' : ''}</div>`;
+            tasks.forEach(task => { html += renderTask(task); });
+            html += `<div style="text-align: center; margin-top: 16px;"><button class="btn-create-task" onclick="showCreateTaskForm()">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>Create Another Task</button></div>`;
+            appDiv.innerHTML = html;
+        }
+
+        function renderTask(task) {
+            const isEditing = editingTaskId === task.id;
+            const statusStyle = `background-color: ${task.status.color}; color: ${getContrastColor(task.status.color)};`;
+            let html = `<div class="task-card" data-task-id="${task.id}"><div class="task-header"><div class="task-title-section">
+                <h3 class="task-title">${escapeHtml(task.name)}</h3><a href="${task.url}" target="_blank" class="task-link">Open in ClickUp ↗</a></div>
+                <span class="task-status" style="${statusStyle}">${escapeHtml(task.status.status)}</span></div>`;
+            if (!isEditing) {
+                html += renderViewMode(task);
+                html += `<button class="btn-edit" onclick="startEditing('${task.id}')">Edit</button>`;
+            } else {
+                html += renderEditMode(task);
+            }
+            html += '</div>';
+            return html;
+        }
+
+        function getContrastColor(hexColor) {
+            const hex = hexColor.replace('#', '');
+            const r = parseInt(hex.substr(0, 2), 16);
+            const g = parseInt(hex.substr(2, 2), 16);
+            const b = parseInt(hex.substr(4, 2), 16);
+            const brightness = (r * 299 + g * 587 + b * 114) / 1000;
+            return brightness > 128 ? '#000000' : '#FFFFFF';
+        }
+
+        function renderViewMode(task) {
+            let html = '';
+            if (task.priority) html += `<div class="custom-field"><div class="field-label">Priority</div><div class="field-value priority-${task.priority.priority}">${task.priority.priority.toUpperCase()}</div></div>`;
+            if (task.due_date) html += `<div class="custom-field"><div class="field-label">Due Date</div><div class="field-value">${new Date(parseInt(task.due_date)).toLocaleDateString()}</div></div>`;
+            if (task.description) html += `<div class="custom-field"><div class="field-label">Description</div><div class="field-value">${escapeHtml(task.description)}</div></div>`;
+            if (task.custom_fields && task.custom_fields.length > 0) {
+                task.custom_fields.forEach(field => {
+                    const metadata = customFieldsMetadata[field.id];
+                    if (!metadata) return;
+                    const displayValue = formatCustomFieldValue(field, metadata);
+                    if (displayValue === null || displayValue === '') return;
+                    html += `<div class="custom-field"><div class="field-label">${escapeHtml(metadata.name)}</div><div class="field-value">${displayValue}</div></div>`;
+                });
+            }
+            if (task.assignees && task.assignees.length > 0) {
+                html += `<div class="custom-field"><div class="field-label">Assignees</div><div class="field-value">${escapeHtml(task.assignees.map(a => a.username).join(', '))}</div></div>`;
+            }
+            return html;
+        }
+
+        function formatCustomFieldValue(field, metadata) {
+            const value = field.value;
+            if (value === null || value === undefined || value === '') return '—';
+            switch (metadata.type) {
+                case 'drop_down':
+                    if (typeof value === 'number') {
+                        const option = metadata.type_config.options[value];
+                        if (option) return `<span class="dropdown-label" style="background-color: ${option.color}; color: ${getContrastColor(option.color)}">${escapeHtml(option.name)}</span>`;
+                    }
+                    return escapeHtml(String(value));
+                case 'checkbox': return value ? '✓ Yes' : '✗ No';
+                case 'date': return new Date(parseInt(value)).toLocaleDateString();
+                case 'url': return `<a href="${escapeHtml(value)}" target="_blank" style="color: #1976d2;">${escapeHtml(value)}</a>`;
+                case 'email': return `<a href="mailto:${escapeHtml(value)}" style="color: #1976d2;">${escapeHtml(value)}</a>`;
+                case 'phone': return `<a href="tel:${escapeHtml(value)}" style="color: #1976d2;">${escapeHtml(value)}</a>`;
+                default: return escapeHtml(String(value));
+            }
+        }
+
+        function renderEditMode(task) {
+            let html = '<div class="edit-mode"><div class="custom-field"><div class="field-label">Description</div><textarea class="field-textarea" data-field="description" data-type="builtin">' + escapeHtml(task.description || '') + '</textarea></div>';
+            if (task.custom_fields && task.custom_fields.length > 0) {
+                task.custom_fields.forEach(field => {
+                    const metadata = customFieldsMetadata[field.id];
+                    if (!metadata || field.id === CONFIG.emailFieldId) return;
+                    html += `<div class="custom-field"><div class="field-label">${escapeHtml(metadata.name)}</div>${renderFieldInput(field, metadata)}</div>`;
+                });
+            }
+            html += `<div class="button-group"><button class="btn btn-primary" onclick="saveTask('${task.id}')" id="save-btn-${task.id}">Save</button>
+                <button class="btn btn-secondary" onclick="cancelEdit()">Cancel</button></div></div>`;
+            return html;
+        }
+
+        function renderFieldInput(field, metadata) {
+            const value = field.value || '';
+            switch (metadata.type) {
+                case 'text': case 'short_text': case 'url': case 'phone':
+                    return `<input type="text" class="field-input" data-field-id="${field.id}" data-type="${metadata.type}" value="${escapeHtml(String(value))}">`;
+                case 'textarea':
+                    return `<textarea class="field-textarea" data-field-id="${field.id}" data-type="${metadata.type}">${escapeHtml(String(value))}</textarea>`;
+                case 'number': case 'currency': case 'rating':
+                    return `<input type="number" class="field-input" data-field-id="${field.id}" data-type="${metadata.type}" value="${value}" step="any">`;
+                case 'drop_down':
+                    let options = '<option value="">-- Select --</option>';
+                    metadata.type_config.options.forEach((option, index) => {
+                        const selected = value === index ? 'selected' : '';
+                        options += `<option value="${index}" ${selected}>${escapeHtml(option.name)}</option>`;
+                    });
+                    return `<select class="field-select" data-field-id="${field.id}" data-type="${metadata.type}">${options}</select>`;
+                case 'checkbox':
+                    return `<input type="checkbox" class="field-checkbox" data-field-id="${field.id}" data-type="${metadata.type}" ${value ? 'checked' : ''}>`;
+                case 'date':
+                    let dateValue = '';
+                    if (value) dateValue = new Date(parseInt(value)).toISOString().split('T')[0];
+                    return `<input type="date" class="field-input" data-field-id="${field.id}" data-type="${metadata.type}" value="${dateValue}">`;
+                default:
+                    return `<input type="text" class="field-input" data-field-id="${field.id}" data-type="${metadata.type}" value="${escapeHtml(String(value))}">`;
+            }
+        }
+
+        function startEditing(taskId) { editingTaskId = taskId; searchAndDisplayTasks(currentEmail); }
+        function cancelEdit() { editingTaskId = null; searchAndDisplayTasks(currentEmail); }
+
+        async function saveTask(taskId) {
+            const saveBtn = document.getElementById(`save-btn-${taskId}`);
+            saveBtn.disabled = true;
+            saveBtn.textContent = 'Saving...';
+            const taskCard = document.querySelector(`[data-task-id="${taskId}"]`);
+            try {
+                const descriptionInput = taskCard.querySelector('[data-field="description"]');
+                if (descriptionInput) await updateTaskDescription(taskId, descriptionInput.value);
+                const customFieldInputs = taskCard.querySelectorAll('[data-field-id]');
+                for (const input of customFieldInputs) {
+                    const fieldId = input.getAttribute('data-field-id');
+                    const fieldType = input.getAttribute('data-type');
+                    const metadata = customFieldsMetadata[fieldId];
+                    let value = getInputValue(input, fieldType);
+                    await updateCustomField(taskId, fieldId, value, metadata);
+                }
+                const appDiv = document.getElementById('app');
+                const successMsg = document.createElement('div');
+                successMsg.className = 'success';
+                successMsg.textContent = '✓ Task updated successfully!';
+                appDiv.insertBefore(successMsg, appDiv.firstChild);
+                setTimeout(() => successMsg.remove(), 3000);
+                editingTaskId = null;
+                await searchAndDisplayTasks(currentEmail);
+            } catch (error) {
+                console.error('Error saving task:', error);
+                saveBtn.disabled = false;
+                saveBtn.textContent = 'Save';
+                const appDiv = document.getElementById('app');
+                const errorMsg = document.createElement('div');
+                errorMsg.className = 'error';
+                errorMsg.innerHTML = `<strong>Error saving task:</strong> ${error.message}`;
+                appDiv.insertBefore(errorMsg, appDiv.firstChild);
+                setTimeout(() => errorMsg.remove(), 5000);
+            }
+        }
+
+        function getInputValue(input, fieldType) {
+            if (fieldType === 'checkbox') return input.checked;
+            if (fieldType === 'date') return input.value ? new Date(input.value).getTime() : null;
+            if (fieldType === 'number' || fieldType === 'currency' || fieldType === 'rating') return input.value ? parseFloat(input.value) : null;
+            if (fieldType === 'drop_down') return input.value !== '' ? parseInt(input.value) : null;
+            return input.value;
+        }
+
+        async function updateTaskDescription(taskId, description) {
+            const response = await fetch(`${CONFIG.proxyUrl}/api/clickup/task/${taskId}`, {
+                method: 'PUT',
+                headers: { 'Authorization': CONFIG.apiToken, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ description })
+            });
+            if (!response.ok) {
+                const errorData = await response.json();
+                throw new Error(`Failed to update description (${response.status}): ${errorData.error || errorData.err}`);
+            }
+        }
+
+        async function updateCustomField(taskId, fieldId, value, metadata) {
+            let formattedValue = { value };
+            if (metadata.type === 'currency' && value !== null) formattedValue = { value: Math.round(value * 100) };
+            const response = await fetch(`${CONFIG.proxyUrl}/api/clickup/task/${taskId}/field/${fieldId}`, {
+                method: 'POST',
+                headers: { 'Authorization': CONFIG.apiToken, 'Content-Type': 'application/json' },
+                body: JSON.stringify(formattedValue)
+            });
+            if (!response.ok) {
+                const errorData = await response.json().catch(() => ({}));
+                throw new Error(`Failed to update field "${metadata.name}" (${response.status}): ${errorData.error || errorData.err || 'Unknown error'}`);
+            }
+        }
+
+        function escapeHtml(text) {
+            if (text === null || text === undefined) return '';
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', init);
+        } else {
+            init();
+        }
+    </script>
+</body>
+</html>
